@@ -4,6 +4,40 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 <title>Flair! — a SENSICODE99 game</title>
+<link rel="icon" type="image/x-icon" href="favicon.ico">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="canonical" href="https://games.sensicode99.com/flair/">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "VideoGame",
+  "name": "Flair!",
+  "url": "https://games.sensicode99.com/flair/",
+  "description": "Flair!: a free browser flair-bartending game. Catch the flying bottles on your tray, flip them at the perfect moment, chain the style points. Don't drop three. No downloads, no sign-ups.",
+  "genre": "Flair Bartending",
+  "gamePlatform": "Web browser",
+  "applicationCategory": "Game",
+  "operatingSystem": "Any (web browser)",
+  "image": "https://games.sensicode99.com/flair/og.png",
+  "author": {
+    "@type": "Person",
+    "name": "Richard Ceglarski"
+  },
+  "publisher": {
+    "@type": "Organization",
+    "name": "SENSICODE99",
+    "url": "https://sensicode99.com/"
+  },
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD",
+    "availability": "https://schema.org/InStock"
+  }
+}
+</script>
+
 <!-- Open Graph / Twitter Card -->
 <meta property="og:type" content="website">
 <meta property="og:title" content="Flair!">
@@ -53,7 +87,8 @@
 <div id="wrap">
   <canvas id="game" width="960" height="540" aria-label="Flair bartending game"></canvas>
   <p class="hint">Move your mouse (or drag) to slide the tray · catch bottles as they fall.<br>
-  Click / tap / SPACE right as a bottle drops toward the tray to FLIP it for style points — chain flips to multiply.</p>
+  Click / tap / SPACE right as a bottle drops toward the tray to FLIP it for style points — chain flips to multiply.<br>
+  🔊 Sound on by default — press M or tap the speaker button (bottom-right) to mute.</p>
 </div>
 
 <footer>
@@ -80,6 +115,494 @@
       localStorage.setItem(STATS_KEY, JSON.stringify(all));
     } catch (e) { /* private mode */ }
   }
+
+  /* ============ SENSICODE99 global tracker (fire-and-forget) ============
+     Anonymous play/time reporting + the Top-10 leaderboard initials flow.
+     A dead or blocked tracker changes nothing: every call is wrapped. */
+  var TRACKER_URL = 'https://sensicode99-stats.sensimillhai.workers.dev';
+  var TRK_ID = 'flair';
+  var trkPending = 0;   /* seconds of play not yet reported */
+  var trkRunWave = 0;   /* mount-fund-defense only: highest wave cleared this run */
+  function trkSend(payload) {
+    try {
+      var body = JSON.stringify(payload);
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(TRACKER_URL + '/report', new Blob([body], { type: 'text/plain' }));
+      } else if (window.fetch) {
+        fetch(TRACKER_URL + '/report', { method: 'POST', body: body, keepalive: true, headers: { 'Content-Type': 'text/plain' } }).then(function () {}, function () {});
+      }
+    } catch (e) { /* tracker is optional — the game plays on */ }
+  }
+  function trkPlay() { trkSend({ game: TRK_ID, play: 1, seconds: 0 }); }
+  function trkTick(add) {
+    if (!(add > 0)) return;
+    trkPending += add;
+    if (trkPending >= 30) {
+      var chunk = Math.floor(trkPending / 30) * 30;
+      trkPending -= chunk;
+      trkSend({ game: TRK_ID, seconds: chunk });
+    }
+  }
+  function trkFlush() {
+    var whole = Math.floor(trkPending);
+    if (whole > 0) { trkPending -= whole; trkSend({ game: TRK_ID, seconds: whole }); }
+  }
+  if (window.addEventListener) window.addEventListener('pagehide', trkFlush);
+  function trkGameOver(score, label) {
+    trkFlush();
+    trkSend({ game: TRK_ID, seconds: 0, score: score, bestLabel: label });
+    trkBoardPrompt(score, label);
+  }
+  function trkFetchStats(cb) {
+    var done = false;
+    function finish(data) { if (!done) { done = true; cb(data); } }
+    try {
+      if (!window.fetch) { finish(null); return; }
+      setTimeout(function () { finish(null); }, 3000);
+      fetch(TRACKER_URL + '/stats', { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('stats');
+        return r.json();
+      }).then(function (data) { finish(data); }).catch(function () { finish(null); });
+    } catch (e) { finish(null); }
+  }
+  function trkBoardPrompt(score, label) {
+    try {
+      if (!(score > 0)) return;
+      trkFetchStats(function (data) {
+        if (!data || !data.boards) return;
+        var board = data.boards[TRK_ID] || [];
+        var qualifies = board.length < 10 || score > board[board.length - 1].score;
+        if (qualifies) trkShowInitials(score, label);
+      });
+    } catch (e) { /* silent */ }
+  }
+    function trkClaimName(name) {
+    /* Members club: if this device plays under `name` but has no member
+       number yet, claim it (or fetch the number) — fire-and-forget. A taken
+       name or a dead tracker is ignored silently; the claim surfaces on the
+       hub / leaderboards pages handle the messaging. */
+    try {
+      var user = '', no = '';
+      try { user = localStorage.getItem('sensicode99_username') || ''; } catch (e) {}
+      try { no = localStorage.getItem('sensicode99_member_no') || ''; } catch (e) {}
+      if (no) return;
+      if (user && user !== name) return;
+      if (!window.fetch) return;
+      fetch(TRACKER_URL + '/register', { method: 'POST', body: JSON.stringify({ name: name }), headers: { 'Content-Type': 'text/plain' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (res) {
+          if (res && res.ok) {
+            try {
+              if (!user) localStorage.setItem('sensicode99_username', res.name || name);
+              if (typeof res.memberNo === 'number') localStorage.setItem('sensicode99_member_no', String(res.memberNo));
+            } catch (e) {}
+          }
+        })
+        .catch(function () { /* silent */ });
+    } catch (e) { /* silent */ }
+  }
+  function trkShowInitials(score, label) {
+    try {
+      if (document.getElementById('trkOverlay')) return;
+      var last = '';
+      try { last = localStorage.getItem('sensicode99_username') || localStorage.getItem(TRK_ID + '_initials') || ''; } catch (e) {}
+      var ov = document.createElement('div');
+      ov.id = 'trkOverlay';
+      ov.setAttribute('style', 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9999;background:#0d1420;border:2px solid #ffd94d;border-radius:12px;padding:14px 16px;color:#e8edf5;font-family:ui-monospace,Menlo,Consolas,monospace;text-align:center;box-shadow:0 10px 34px rgba(0,0,0,.55);max-width:92vw;');
+      var head = document.createElement('div');
+      head.textContent = '🏆 TOP 10 — ENTER YOUR NAME';
+      head.setAttribute('style', 'font-size:15px;letter-spacing:.12em;margin-bottom:8px;');
+      ov.appendChild(head);
+      var row = document.createElement('div');
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 10;
+      input.placeholder = 'YOUR NAME';
+      input.value = last;
+      input.setAttribute('style', 'width:230px;font-size:22px;text-align:center;letter-spacing:.18em;text-transform:uppercase;font-family:inherit;background:#131a28;color:#ffd94d;border:1px solid #26334d;border-radius:8px;padding:6px 4px 6px 10px;');
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'SAVE';
+      btn.setAttribute('style', 'margin-left:10px;font-size:16px;font-family:inherit;letter-spacing:.1em;background:#ffd94d;color:#0d1420;border:0;border-radius:8px;padding:9px 16px;cursor:pointer;font-weight:700;');
+      var close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = '✕';
+      close.setAttribute('style', 'margin-left:8px;font-size:14px;background:transparent;color:#9fb0c7;border:0;cursor:pointer;');
+      close.onclick = function () { if (ov.parentNode) ov.parentNode.removeChild(ov); };
+      btn.onclick = function () {
+        btn.disabled = true;
+        var name = (input.value || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 10) || 'ACE';
+        try { localStorage.setItem(TRK_ID + '_initials', name); } catch (e) {}
+        trkClaimName(name);
+        function finish(msg) {
+          ov.innerHTML = '';
+          var line = document.createElement('div');
+          line.textContent = msg;
+          line.setAttribute('style', 'font-size:16px;letter-spacing:.08em;');
+          ov.appendChild(line);
+          setTimeout(function () { if (ov.parentNode) ov.parentNode.removeChild(ov); }, 4200);
+        }
+        try {
+          fetch(TRACKER_URL + '/report', { method: 'POST', body: JSON.stringify({ game: TRK_ID, board: { name: name, score: score, label: label } }), headers: { 'Content-Type': 'text/plain' } })
+            .then(function (r) { if (!r.ok) throw new Error('post'); return r.json(); })
+            .then(function (res) {
+              if (res && typeof res.rank === 'number' && res.rank > 0) finish('🏆 #' + res.rank + ' on the board!');
+              else if (res && res.rank === -1) finish("So close — didn't crack the Top 10");
+              else if (ov.parentNode) ov.parentNode.removeChild(ov);
+            })
+            .catch(function () { if (ov.parentNode) ov.parentNode.removeChild(ov); });
+        } catch (e) { if (ov.parentNode) ov.parentNode.removeChild(ov); }
+      };
+      row.appendChild(input);
+      row.appendChild(btn);
+      row.appendChild(close);
+      ov.appendChild(row);
+      document.body.appendChild(ov);
+      try { input.focus(); input.select(); } catch (e) {}
+    } catch (e) { /* silent */ }
+  }
+
+  /* ==== AUDIO (prototype) ================================================
+     Flair! music + SFX: 100% synthesized WebAudio — no audio files.
+     A generative reggae-lean bar groove (76 BPM, A minor) under warm,
+     soft synthesized effects. Built for one pair of ears to judge before
+     it goes anywhere near the other games.
+     Failure-proof by design: the context is only created on a user
+     gesture, and every entry point is wrapped — if audio is blocked,
+     missing, or broken, the game plays exactly as it did without it. */
+  var AU = (function () {
+    var MUTE_KEY = 'flair_muted';
+    var ctx = null;        // AudioContext (lazy — first user gesture only)
+    var master = null;     // master gain -> compressor -> destination
+    var musicBus = null;   // groove gain (faded in/out with the show)
+    var sfxBus = null;     // effects gain
+    var padFilter = null;  // shared lowpass for the chord pad
+    var bassFilter = null; // shared lowpass for the bass line
+    var noiseBuf = null;   // shared 1s white-noise buffer
+    var started = false;   // context successfully created at least once
+    var musicPlaying = false;
+    var schedTimer = null;
+    var step = 0;          // 8th-note position in the 32-step (4-bar) loop
+    var nextStepTime = 0;
+    var muted = false;
+    try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch (e) { /* private mode */ }
+
+    var BPM = 76;
+    var STEP_DUR = 60 / BPM / 2;   // one 8th note ≈ 0.395s
+    var MUSIC_LEVEL = 0.8;         // music bus level while the show runs
+    // One chord per bar: Am7 — Dm7 — Am7 — Em7.
+    // pad = chord voicing (MIDI); root/fifth = bass line notes (MIDI).
+    var BARS = [
+      { pad: [57, 60, 64, 67], root: 45, fifth: 52 },  // Am7 — A2 / E3
+      { pad: [53, 57, 60, 65], root: 38, fifth: 45 },  // Dm7 — D2 / A2
+      { pad: [57, 60, 64, 67], root: 45, fifth: 52 },  // Am7
+      { pad: [52, 55, 59, 62], root: 40, fifth: 47 }   // Em7 — E2 / B2
+    ];
+    function mf(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+
+    function ensureCtx() {
+      if (ctx) {
+        if (ctx.state === 'suspended') { try { ctx.resume(); } catch (e) {} }
+        return true;
+      }
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return false;
+        ctx = new AC();
+        var comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -16; comp.knee.value = 18; comp.ratio.value = 5;
+        comp.attack.value = 0.004; comp.release.value = 0.24;
+        comp.connect(ctx.destination);
+        master = ctx.createGain();
+        master.gain.value = muted ? 0 : 0.9;
+        master.connect(comp);
+        musicBus = ctx.createGain(); musicBus.gain.value = 0.0001; musicBus.connect(master);
+        sfxBus = ctx.createGain(); sfxBus.gain.value = 0.9; sfxBus.connect(master);
+        padFilter = ctx.createBiquadFilter(); padFilter.type = 'lowpass';
+        padFilter.frequency.value = 880; padFilter.Q.value = 0.4; padFilter.connect(musicBus);
+        bassFilter = ctx.createBiquadFilter(); bassFilter.type = 'lowpass';
+        bassFilter.frequency.value = 380; bassFilter.Q.value = 0.4; bassFilter.connect(musicBus);
+        noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+        var d = noiseBuf.getChannelData(0);
+        for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+        started = true;
+        return true;
+      } catch (e) { ctx = null; return false; }
+    }
+
+    /* ------------------------- music voices ------------------------- */
+    function padNote(midi, t, dur) {
+      var g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.045, t + 0.6);
+      g.gain.setValueAtTime(0.045, t + Math.max(0.6, dur - 0.7));
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.45);
+      var o1 = ctx.createOscillator(); o1.type = 'triangle'; o1.frequency.value = mf(midi);
+      var o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = mf(midi); o2.detune.value = 5;
+      var g2 = ctx.createGain(); g2.gain.value = 0.5;
+      o1.connect(g); o2.connect(g2); g2.connect(g);
+      g.connect(padFilter);
+      o1.start(t); o2.start(t);
+      o1.stop(t + dur + 0.5); o2.stop(t + dur + 0.5);
+    }
+    function bassNote(midi, t, dur, peak) {
+      var g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      var o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = mf(midi);
+      var o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.frequency.value = mf(midi);
+      var g2 = ctx.createGain(); g2.gain.value = 0.35;
+      o.connect(g); o2.connect(g2); g2.connect(g);
+      g.connect(bassFilter);
+      o.start(t); o2.start(t);
+      o.stop(t + dur + 0.05); o2.stop(t + dur + 0.05);
+    }
+    function skank(notes, t) {
+      for (var i = 0; i < notes.length; i++) {
+        var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1450; f.Q.value = 0.9;
+        var g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.032, t + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+        var o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = mf(notes[i]);
+        o.connect(f); f.connect(g); g.connect(musicBus);
+        o.start(t); o.stop(t + 0.12);
+      }
+    }
+
+    /* ------------------------- music scheduler ------------------------- */
+    function scheduleStep(s, t) {
+      var bar = BARS[Math.floor(s / 8) % 4];
+      var inBar = s % 8;
+      if (inBar === 0) {
+        for (var i = 0; i < bar.pad.length; i++) padNote(bar.pad[i], t, STEP_DUR * 8);
+      }
+      if (inBar === 0) bassNote(bar.root, t, STEP_DUR * 2.4, 0.15);
+      if (inBar === 3) bassNote(bar.root, t, STEP_DUR * 0.95, 0.10);
+      if (inBar === 5) bassNote(bar.fifth, t, STEP_DUR * 0.95, 0.10);
+      if (inBar === 7) bassNote(bar.root + 12, t, STEP_DUR * 0.85, 0.08);
+      if (inBar === 2 || inBar === 6) skank(bar.pad, t);
+    }
+    function tick() {
+      if (!ctx) return;
+      if (!musicPlaying || ctx.state !== 'running') {
+        // stay parked just ahead of the clock so resume never bursts
+        nextStepTime = Math.max(nextStepTime, ctx.currentTime + 0.06);
+        return;
+      }
+      if (nextStepTime < ctx.currentTime - 0.1) nextStepTime = ctx.currentTime + 0.05;
+      while (nextStepTime < ctx.currentTime + 0.18) {
+        try { scheduleStep(step, nextStepTime); } catch (e) { /* skip a step, keep grooving */ }
+        nextStepTime += STEP_DUR;
+        step = (step + 1) % 32;
+      }
+    }
+    function startMusic() {
+      if (!ensureCtx()) return;
+      musicPlaying = true;
+      try {
+        musicBus.gain.cancelScheduledValues(ctx.currentTime);
+        musicBus.gain.setTargetAtTime(MUSIC_LEVEL, ctx.currentTime, 0.5);
+      } catch (e) {}
+      if (!schedTimer) {
+        step = 0;
+        nextStepTime = ctx.currentTime + 0.08;
+        schedTimer = setInterval(tick, 90);
+      }
+    }
+    function stopMusic() {
+      musicPlaying = false;
+      if (ctx && musicBus) {
+        try { musicBus.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.22); } catch (e) {}
+      }
+    }
+
+    /* ------------------------- sfx voices ------------------------- */
+    function blip(midi, t, peak, dur, detune) {
+      var o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = mf(midi);
+      if (detune) o.detune.value = detune;
+      var g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(sfxBus);
+      o.start(t); o.stop(t + dur + 0.05);
+    }
+    function noiseHit(t, freq, q, peak, dur, type) {
+      var src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+      src.playbackRate.value = 0.9 + Math.random() * 0.2;
+      var f = ctx.createBiquadFilter(); f.type = type || 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+      var g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(f); f.connect(g); g.connect(sfxBus);
+      src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
+    }
+    function sSparkle(t0) {
+      var notes = [88, 91, 93, 96];  // E6 G6 A6 C7
+      for (var i = 0; i < notes.length; i++) {
+        blip(notes[i], t0 + i * 0.045, 0.07, 0.38, 0);
+        blip(notes[i], t0 + i * 0.045, 0.035, 0.38, 7);
+      }
+    }
+    function sCatch(golden) {
+      if (!ensureCtx()) return;
+      var t = ctx.currentTime;
+      // soft thunk — a sine dropping like a bottle settling onto the tray
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(185, t);
+      o.frequency.exponentialRampToValueAtTime(70, t + 0.09);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.5, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      o.connect(g); g.connect(sfxBus);
+      o.start(t); o.stop(t + 0.14);
+      // faint glass tick on top
+      blip(88 + Math.random() * 3, t + 0.012, 0.05, 0.05, 0);
+      if (golden) sSparkle(t);
+    }
+    function sChime(chain, t) {
+      var shift = Math.min(6, chain - 3);
+      var base = 81 + shift;  // A5, creeping up as the chain grows
+      var steps = [0, 4, 7];
+      for (var i = 0; i < steps.length; i++) {
+        blip(base + steps[i], t + i * 0.05, 0.11, 0.32, 0);
+        blip(base + steps[i] + 12, t + i * 0.05, 0.03, 0.2, 0);
+      }
+    }
+    function sFlip(chain, golden) {
+      if (!ensureCtx()) return;
+      var t = ctx.currentTime;
+      // whoosh — noise swept up through a bandpass, like a bottle spinning by
+      var src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+      var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.1;
+      f.frequency.setValueAtTime(480, t);
+      f.frequency.exponentialRampToValueAtTime(2500, t + 0.16);
+      var g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.16, t + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
+      src.connect(f); f.connect(g); g.connect(sfxBus);
+      src.start(t, Math.random() * 0.5); src.stop(t + 0.22);
+      // subtle rising blip underneath
+      var o = ctx.createOscillator(), og = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(620, t);
+      o.frequency.exponentialRampToValueAtTime(940, t + 0.09);
+      og.gain.setValueAtTime(0.0001, t);
+      og.gain.exponentialRampToValueAtTime(0.045, t + 0.02);
+      og.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+      o.connect(og); og.connect(sfxBus);
+      o.start(t); o.stop(t + 0.13);
+      if (chain >= 3) sChime(chain, t);
+      if (golden) sSparkle(t + 0.03);
+    }
+    function sSmash() {
+      if (!ensureCtx()) return;
+      var t = ctx.currentTime;
+      // muted crash — bandpassed noise, fast decay, deliberately not loud
+      noiseHit(t, 1650, 0.7, 0.30, 0.30, 'bandpass');
+      noiseHit(t + 0.02, 900, 0.8, 0.16, 0.20, 'lowpass');
+      // a few glass shards pinging away
+      for (var i = 0; i < 4; i++) {
+        blip(86 + Math.random() * 10, t + 0.03 + Math.random() * 0.13, 0.05, 0.06, 0);
+      }
+      // low thud underneath
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(120, t);
+      o.frequency.exponentialRampToValueAtTime(48, t + 0.13);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.2, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      o.connect(g); g.connect(sfxBus);
+      o.start(t); o.stop(t + 0.18);
+    }
+    function stingNote(midi, t) {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle'; o.frequency.value = mf(midi);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.16, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+      o.connect(g); g.connect(sfxBus);
+      o.start(t); o.stop(t + 0.6);
+    }
+    function sGameOver() {
+      stopMusic();
+      if (!ensureCtx()) return;
+      var t = ctx.currentTime + 0.05;
+      // two soft descending notes — E4 down to A3, lights-down feel
+      stingNote(64, t);
+      stingNote(57, t + 0.3);
+    }
+    function sClick() {
+      if (!ensureCtx()) return;
+      blip(79, ctx.currentTime, 0.06, 0.04, 0);  // G5 tick
+    }
+
+    /* ------------------------- mute: button + M key ------------------------- */
+    var muteBtn = null;
+    function paintBtn() { if (muteBtn) muteBtn.textContent = muted ? '🔇' : '🔊'; }
+    function setMuted(m) {
+      muted = !!m;
+      try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (e) {}
+      if (ctx && master) {
+        try { master.gain.setTargetAtTime(muted ? 0 : 0.9, ctx.currentTime, 0.03); } catch (e) {}
+      }
+      paintBtn();
+    }
+    function toggleMute() {
+      setMuted(!muted);
+      if (!muted) sClick();  // a little tick to confirm the sound is back
+    }
+    try {
+      var wrap = document.getElementById('wrap');
+      if (wrap) {
+        if (!wrap.style.position) wrap.style.position = 'relative';
+        muteBtn = document.createElement('button');
+        muteBtn.type = 'button';
+        muteBtn.title = 'Toggle sound (M)';
+        muteBtn.setAttribute('aria-label', 'Toggle sound');
+        muteBtn.setAttribute('style', 'position:absolute;right:10px;bottom:10px;z-index:60;width:42px;height:42px;border-radius:50%;border:1px solid #26334d;background:rgba(13,20,32,.86);font-size:19px;line-height:1;cursor:pointer;color:#fff;padding:0;');
+        muteBtn.addEventListener('click', function (ev) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          toggleMute();
+        });
+        wrap.appendChild(muteBtn);
+        paintBtn();
+      }
+    } catch (e) { /* no button, no problem */ }
+    try {
+      window.addEventListener('keydown', function (ev) {
+        if (!ev || ev.code !== 'KeyM') return;
+        var tg = ev.target;
+        if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA')) return;
+        toggleMute();
+      });
+    } catch (e) { /* M key is a bonus, not a dependency */ }
+    // keep the groove in the room: hush everything while the tab is hidden
+    try {
+      document.addEventListener('visibilitychange', function () {
+        try {
+          if (!ctx) return;
+          if (document.hidden) { if (ctx.state === 'running') ctx.suspend(); }
+          else if (started && ctx.state === 'suspended') ctx.resume();
+        } catch (e) {}
+      });
+    } catch (e) { /* visibility handling is a bonus too */ }
+
+    return {
+      start: function () { try { startMusic(); } catch (e) {} },
+      gameOver: function () { try { sGameOver(); } catch (e) {} },
+      catchIt: function (golden) { try { sCatch(golden); } catch (e) {} },
+      flip: function (chain, golden) { try { sFlip(chain, golden); } catch (e) {} },
+      smash: function () { try { sSmash(); } catch (e) {} },
+      click: function () { try { sClick(); } catch (e) {} }
+    };
+  })();
 
   /* ============================== canvas ============================== */
   var W = 960, H = 540;
@@ -125,6 +648,8 @@
     trayX = trayTarget = W / 2;
     spawnBottle(false); spawnBottle(false);
     saveStats(function (s) { s.plays += 1; s.lastPlayed = new Date().toISOString(); });
+    trkPlay();
+    AU.start();
   }
   function endGame() {
     state = 'over';
@@ -132,6 +657,8 @@
     saveStats(function (s) {
       if (score > s.best) { s.best = score; s.bestLabel = score + ' pts'; }
     });
+    trkGameOver(score, score + ' pts');
+    AU.gameOver();
   }
   function addFloater(x, y, text, color) {
     floaters.push({ x: x, y: y, text: text, color: color || '#ffd94d', t: 0, life: 1.05 });
@@ -156,9 +683,11 @@
     best.vx = (Math.random() - 0.5) * 240;
     best.spin = (best.spin > 0 ? 1 : -1) * (7 + Math.random() * 3);
     addFloater(best.x, best.y - 26, 'FLAIR x' + flipChain + '! +' + pts, best.golden ? '#ffd94d' : '#ff5ca8');
+    AU.flip(flipChain, !!best.golden);
     return true;
   }
   function smash(b) {
+    AU.smash();
     misses += 1;
     flipChain = 0; chainT = 0;
     for (var i = 0; i < 7; i++) {
@@ -191,6 +720,7 @@
       // catch: falling across the tray line, over the tray
       if (b.vy > 0 && prevY < TRAY_Y && b.y >= TRAY_Y && Math.abs(b.x - trayX) < TRAY_HALF) {
         catches += 1;
+        AU.catchIt(b.golden);
         var pts = b.golden ? 50 : 10;
         score += pts;
         addFloater(b.x, TRAY_Y - 34, (b.golden ? 'GOLDEN! +' : '+') + pts, b.golden ? '#ffd94d' : '#7ed492');
@@ -212,6 +742,7 @@
     if (statTick >= 5) {
       var add = Math.floor(playSeconds); playSeconds -= add; statTick = 0;
       if (add > 0) saveStats(function (s) { s.seconds += add; });
+      trkTick(add);
     }
   }
 
@@ -384,8 +915,8 @@
   canvas.addEventListener('pointerdown', function (ev) {
     var p = toGame(ev);
     trayTarget = p.x;
-    if (state === 'menu') { if (inRect(p.x, p.y, menuBtn)) startGame(); return; }
-    if (state === 'over') { if (inRect(p.x, p.y, againBtn)) startGame(); return; }
+    if (state === 'menu') { if (inRect(p.x, p.y, menuBtn)) { AU.click(); startGame(); } return; }
+    if (state === 'over') { if (inRect(p.x, p.y, againBtn)) { AU.click(); startGame(); } return; }
     flip();
   });
   window.addEventListener('keydown', function (ev) {
