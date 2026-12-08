@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Flair! — a SENSICODE99 game</title>
+<meta name="description" content="Flair!: a free browser flair-bartending game. Catch the flying bottles on your tray, flip them at the perfect moment, chain the style points. Don't drop three. No downloads, no sign-ups.">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: #070a12; color: #e8edf5;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 18px 12px 28px;
+    background-image: radial-gradient(1100px 500px at 50% -8%, rgba(255,92,168,.12), transparent 60%),
+                      radial-gradient(900px 480px at 85% 0%, rgba(124,92,255,.14), transparent 55%);
+  }
+  header.top { text-align: center; margin-bottom: 10px; }
+  header.top h1 { margin: 0; font-size: 26px; letter-spacing: 3px; font-weight: 900; }
+  header.top h1 .neon { color: #ff5ca8; text-shadow: 0 0 16px rgba(255,92,168,.8); }
+  header.top p { margin: 4px 0 0; color: #9fb0c7; font-size: 13.5px; }
+  header.top a { color: #6ea8ff; }
+  #wrap { width: min(96vw, 980px); }
+  canvas {
+    display: block; width: 100%; height: auto; border-radius: 16px;
+    border: 1px solid #26334d; background: #0b0f17;
+    box-shadow: 0 24px 60px rgba(0,0,0,.55);
+    touch-action: none; cursor: pointer;
+    -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
+  }
+  .hint { text-align: center; color: #5f7089; font-size: 12.5px; margin-top: 10px; line-height: 1.6; }
+  footer { margin-top: 12px; color: #5f7089; font-size: 12.5px; text-align: center; }
+  footer a { color: #9fb0c7; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>FLAIR<span class="neon">!</span></h1>
+  <p>A <a href="https://sensicode99.com">SENSICODE99</a> game · catch the bottles · flip them in the window · don't drop three</p>
+</header>
+
+<div id="wrap">
+  <canvas id="game" width="960" height="540" aria-label="Flair bartending game"></canvas>
+  <p class="hint">Move your mouse (or drag) to slide the tray · catch bottles as they fall.<br>
+  Click / tap / SPACE right as a bottle drops toward the tray to FLIP it for style points — chain flips to multiply.</p>
+</div>
+
+<footer>
+  Free in your browser · no downloads · <a href="https://games.sensicode99.com">More SENSICODE99 games</a>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ============================== stats ============================== */
+  var STATS_KEY = 'sensicode99_game_stats';
+  var GAME_ID = 'flair';
+  function loadStats() {
+    try { return JSON.parse(localStorage.getItem(STATS_KEY) || '{}') || {}; }
+    catch (e) { return {}; }
+  }
+  function saveStats(patch) {
+    try {
+      var all = loadStats();
+      var s = all[GAME_ID] || { plays: 0, best: 0, bestLabel: '', seconds: 0, lastPlayed: '' };
+      patch(s);
+      all[GAME_ID] = s;
+      localStorage.setItem(STATS_KEY, JSON.stringify(all));
+    } catch (e) { /* private mode */ }
+  }
+
+  /* ============================== canvas ============================== */
+  var W = 960, H = 540;
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+
+  /* ============================== state ============================== */
+  var TRAY_Y = 468, TRAY_HALF = 62;
+  var state = 'menu'; // menu | playing | over
+  var bottles = []; // {x,y,vx,vy,angle,spin,golden}
+  var trayX = W / 2, trayTarget = W / 2;
+  var score = 0, catches = 0, misses = 0;
+  var flipChain = 0, bestChain = 0, chainT = 0;
+  var elapsed = 0, goldenT = 9, respawnT = 0;
+  var floaters = [];
+  var shards = []; // {x,y,vx,vy,t}
+  var playSeconds = 0, statTick = 0;
+  var endStats = null;
+
+  function gravity() { return Math.min(1950, 1500 + elapsed * 3.2); }
+  function targetBottles() { return Math.min(4, 2 + Math.floor(elapsed / 14)); }
+  function launchSpeed() { return 660 + Math.min(140, elapsed * 1.1) + Math.random() * 110; }
+
+  function spawnBottle(golden) {
+    var fromLeft = Math.random() < 0.5;
+    var b = {
+      x: fromLeft ? 60 : W - 60, y: 430,
+      vx: (fromLeft ? 1 : -1) * (130 + Math.random() * 110),
+      vy: -launchSpeed(),
+      angle: 0, spin: (Math.random() < 0.5 ? -1 : 1) * (2 + Math.random() * 2),
+      golden: !!golden
+    };
+    bottles.push(b);
+    return b;
+  }
+  function startGame() {
+    state = 'playing';
+    bottles = []; score = 0; catches = 0; misses = 0;
+    flipChain = 0; bestChain = 0; chainT = 0;
+    elapsed = 0; goldenT = 9; respawnT = 0;
+    floaters = []; shards = []; endStats = null;
+    playSeconds = 0; statTick = 0;
+    trayX = trayTarget = W / 2;
+    spawnBottle(false); spawnBottle(false);
+    saveStats(function (s) { s.plays += 1; s.lastPlayed = new Date().toISOString(); });
+  }
+  function endGame() {
+    state = 'over';
+    endStats = { score: score, catches: catches, bestChain: bestChain };
+    saveStats(function (s) {
+      if (score > s.best) { s.best = score; s.bestLabel = score + ' pts'; }
+    });
+  }
+  function addFloater(x, y, text, color) {
+    floaters.push({ x: x, y: y, text: text, color: color || '#ffd94d', t: 0, life: 1.05 });
+  }
+  function flip() {
+    if (state !== 'playing') return false;
+    // best candidate: falling, in the window above the tray, near the tray horizontally
+    var best = null, bestDy = 1e9;
+    bottles.forEach(function (b) {
+      if (b.vy > 40 && b.y < TRAY_Y - 8 && b.y > TRAY_Y - 210 && Math.abs(b.x - trayX) < 150) {
+        var dy = Math.abs(TRAY_Y - 90 - b.y);
+        if (dy < bestDy) { bestDy = dy; best = b; }
+      }
+    });
+    if (!best) return false;
+    flipChain = chainT > 0 ? flipChain + 1 : 1;
+    bestChain = Math.max(bestChain, flipChain);
+    chainT = 2.5;
+    var pts = 25 * flipChain * (best.golden ? 2 : 1);
+    score += pts;
+    best.vy = -(launchSpeed() + 60);
+    best.vx = (Math.random() - 0.5) * 240;
+    best.spin = (best.spin > 0 ? 1 : -1) * (7 + Math.random() * 3);
+    addFloater(best.x, best.y - 26, 'FLAIR x' + flipChain + '! +' + pts, best.golden ? '#ffd94d' : '#ff5ca8');
+    return true;
+  }
+  function smash(b) {
+    misses += 1;
+    flipChain = 0; chainT = 0;
+    for (var i = 0; i < 7; i++) {
+      shards.push({ x: b.x, y: H - 12, vx: (Math.random() - 0.5) * 320, vy: -(120 + Math.random() * 240), t: 0 });
+    }
+    addFloater(b.x, H - 52, 'SMASH! 💥', '#e05656');
+    respawnT = 1.1;
+    if (misses >= 3) endGame();
+  }
+  function update(dt) {
+    elapsed += dt;
+    // tray follows target
+    trayX += (trayTarget - trayX) * Math.min(1, dt * 14);
+    if (chainT > 0) { chainT -= dt; if (chainT <= 0) flipChain = 0; }
+    // golden bottle timer
+    goldenT -= dt;
+    if (goldenT <= 0) { spawnBottle(true); goldenT = 13 + Math.random() * 6; }
+    // keep the juggle populated
+    if (respawnT > 0) respawnT -= dt;
+    if (bottles.length < targetBottles() && respawnT <= 0) spawnBottle(false);
+    var g = gravity();
+    bottles = bottles.filter(function (b) {
+      var prevY = b.y;
+      b.vy += g * dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.angle += b.spin * dt;
+      if (b.x < 22) { b.x = 22; b.vx = Math.abs(b.vx); }
+      if (b.x > W - 22) { b.x = W - 22; b.vx = -Math.abs(b.vx); }
+      // catch: falling across the tray line, over the tray
+      if (b.vy > 0 && prevY < TRAY_Y && b.y >= TRAY_Y && Math.abs(b.x - trayX) < TRAY_HALF) {
+        catches += 1;
+        var pts = b.golden ? 50 : 10;
+        score += pts;
+        addFloater(b.x, TRAY_Y - 34, (b.golden ? 'GOLDEN! +' : '+') + pts, b.golden ? '#ffd94d' : '#7ed492');
+        b.y = TRAY_Y;
+        b.vy = -launchSpeed();
+        b.vx = (Math.random() - 0.5) * 300;
+        b.spin = (Math.random() < 0.5 ? -1 : 1) * (2 + Math.random() * 2);
+        return !b.golden; // golden bottles are one-shot bonuses
+      }
+      if (b.y > H + 30) { smash(b); return false; }
+      return true;
+    });
+    shards = shards.filter(function (s) {
+      s.t += dt; s.vy += 1500 * dt; s.x += s.vx * dt; s.y += s.vy * dt;
+      return s.t < 0.7 && s.y < H;
+    });
+    floaters = floaters.filter(function (f) { f.t += dt; return f.t < f.life; });
+    playSeconds += dt; statTick += dt;
+    if (statTick >= 5) {
+      var add = Math.floor(playSeconds); playSeconds -= add; statTick = 0;
+      if (add > 0) saveStats(function (s) { s.seconds += add; });
+    }
+  }
+
+  /* ============================== draw ============================== */
+  function rr(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function drawBar() {
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#171021'); g.addColorStop(0.55, '#100c1c'); g.addColorStop(1, '#0a0812');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(255,255,255,0.04)';
+    ctx.fillRect(30, 84, W - 60, 3); ctx.fillRect(30, 148, W - 60, 3);
+    var cols = ['#7c5cff', '#ff5ca8', '#6ea8ff', '#ffd94d', '#3fae5a', '#f58a2d'];
+    for (var i = 0; i < 26; i++) {
+      var bx = 44 + i * 35, shelfY = i % 2 === 0 ? 84 : 148;
+      var bh = 26 + ((i * 13) % 16);
+      ctx.fillStyle = cols[i % cols.length] + '44';
+      rr(bx, shelfY - bh, 13, bh, 4); ctx.fill();
+      ctx.fillRect(bx + 4, shelfY - bh - 7, 5, 8);
+    }
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '900 30px system-ui, sans-serif';
+    ctx.shadowColor = 'rgba(255,92,168,.9)'; ctx.shadowBlur = 18;
+    ctx.fillStyle = '#ff8ac2';
+    ctx.fillText('FLAIR!', W / 2, 42);
+    ctx.shadowBlur = 0;
+    // bar counter
+    var cg = ctx.createLinearGradient(0, 492, 0, H);
+    cg.addColorStop(0, '#5a3a22'); cg.addColorStop(1, '#33200f');
+    ctx.fillStyle = cg; ctx.fillRect(0, 492, W, H - 492);
+    ctx.fillStyle = 'rgba(255,217,77,.25)'; ctx.fillRect(0, 492, W, 3);
+  }
+  function drawBottle(b) {
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.angle);
+    ctx.font = '34px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    if (b.golden) { ctx.shadowColor = 'rgba(255,217,77,.95)'; ctx.shadowBlur = 16; }
+    ctx.fillText('🍾', 0, 0);
+    ctx.restore();
+    ctx.shadowBlur = 0;
+  }
+  function drawTray() {
+    // flip window guide
+    ctx.fillStyle = 'rgba(255,92,168,0.05)';
+    ctx.fillRect(trayX - 150, TRAY_Y - 210, 300, 202);
+    ctx.strokeStyle = 'rgba(255,92,168,0.18)'; ctx.lineWidth = 1;
+    ctx.strokeRect(trayX - 150, TRAY_Y - 210, 300, 202);
+    // tray
+    var tg = ctx.createLinearGradient(trayX - TRAY_HALF, 0, trayX + TRAY_HALF, 0);
+    tg.addColorStop(0, '#8d99ae'); tg.addColorStop(0.5, '#e6eef5'); tg.addColorStop(1, '#8d99ae');
+    ctx.fillStyle = tg;
+    rr(trayX - TRAY_HALF, TRAY_Y, TRAY_HALF * 2, 10, 5); ctx.fill();
+    ctx.font = '26px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('🤚', trayX, TRAY_Y + 26);
+  }
+  function drawHUD() {
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.font = '800 19px system-ui, sans-serif'; ctx.fillStyle = '#ffd94d';
+    ctx.fillText('⭐ ' + score, 16, 22);
+    ctx.fillStyle = '#e8edf5'; ctx.font = '700 14.5px system-ui, sans-serif';
+    ctx.fillText('🍾 Caught: ' + catches, 16, 45);
+    if (flipChain >= 2) { ctx.fillStyle = '#ff5ca8'; ctx.fillText('🔥 Flip chain x' + flipChain, 140, 45); }
+    ctx.textAlign = 'right';
+    var s = '';
+    for (var i = 0; i < 3; i++) s += i < (3 - misses) ? '🍾' : '💥';
+    ctx.font = '16px system-ui, sans-serif'; ctx.fillText(s, W - 16, 24);
+    ctx.textAlign = 'center';
+  }
+  function drawFloaters() {
+    ctx.textAlign = 'center'; ctx.font = '800 16.5px system-ui, sans-serif';
+    floaters.forEach(function (f) {
+      ctx.globalAlpha = Math.max(0, 1 - f.t / f.life);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y - f.t * 30);
+    });
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#c9b8ff';
+    shards.forEach(function (s) {
+      ctx.globalAlpha = Math.max(0, 1 - s.t / 0.7);
+      ctx.fillRect(s.x - 3, s.y - 3, 6, 6);
+    });
+    ctx.globalAlpha = 1;
+  }
+  function drawButton(x, y, w, h, label, fill) {
+    ctx.fillStyle = fill; rr(x, y, w, h, 12); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = '800 19px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+    return { x: x, y: y, w: w, h: h };
+  }
+  var menuBtn = null, againBtn = null;
+  function drawMenu() {
+    drawBar();
+    ctx.fillStyle = 'rgba(7,10,18,.72)'; ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = 'center';
+    ctx.font = '900 58px system-ui, sans-serif';
+    ctx.shadowColor = 'rgba(255,92,168,.9)'; ctx.shadowBlur = 22;
+    ctx.fillStyle = '#ff8ac2'; ctx.fillText('FLAIR!', W / 2, 146);
+    ctx.shadowBlur = 0;
+    ctx.font = '600 16.5px system-ui, sans-serif'; ctx.fillStyle = '#e8edf5';
+    ctx.fillText('Working flair. Bottles up, bottles down — you are the show.', W / 2, 194);
+    ctx.font = '400 15px system-ui, sans-serif'; ctx.fillStyle = '#9fb0c7';
+    ctx.fillText('Move the tray to catch each bottle as it falls.', W / 2, 230);
+    ctx.fillText('Click / tap / SPACE while a bottle drops through the pink window', W / 2, 254);
+    ctx.fillText('to flip it for style points — chain flips to multiply them.', W / 2, 278);
+    ctx.fillText('Golden bottles pay double. Drop three and the show is over.', W / 2, 302);
+    menuBtn = drawButton(W / 2 - 120, 334, 240, 54, 'START THE SHOW', '#7c5cff');
+    var all = loadStats(), s = all[GAME_ID];
+    if (s && s.best > 0) {
+      ctx.fillStyle = '#ffd94d'; ctx.font = '700 14.5px system-ui, sans-serif';
+      ctx.fillText('🏆 Best show: ' + s.best + ' pts', W / 2, 422);
+    }
+  }
+  function drawOver() {
+    drawBar();
+    ctx.fillStyle = 'rgba(7,10,18,.8)'; ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = 'center';
+    ctx.font = '900 42px system-ui, sans-serif'; ctx.fillStyle = '#ff8ac2';
+    ctx.shadowColor = 'rgba(255,92,168,.8)'; ctx.shadowBlur = 16;
+    ctx.fillText('SHOW OVER', W / 2, 148);
+    ctx.shadowBlur = 0;
+    if (endStats) {
+      ctx.font = '700 21px system-ui, sans-serif'; ctx.fillStyle = '#e8edf5';
+      ctx.fillText('⭐ Style points: ' + endStats.score, W / 2, 206);
+      ctx.font = '600 16.5px system-ui, sans-serif'; ctx.fillStyle = '#9fb0c7';
+      ctx.fillText('🍾 Bottles caught: ' + endStats.catches, W / 2, 240);
+      ctx.fillText('🔥 Best flip chain: x' + endStats.bestChain, W / 2, 268);
+    }
+    againBtn = drawButton(W / 2 - 120, 304, 240, 54, 'ENCORE', '#7c5cff');
+  }
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    if (state === 'menu') { drawMenu(); return; }
+    if (state === 'over') { drawOver(); return; }
+    drawBar();
+    drawTray();
+    bottles.forEach(drawBottle);
+    drawHUD();
+    drawFloaters();
+  }
+
+  /* ============================== loop ============================== */
+  var lastTs = 0;
+  function frame(ts) {
+    var dt = Math.min(0.05, (ts - lastTs) / 1000 || 0);
+    lastTs = ts;
+    if (state === 'playing') update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  /* ============================== input ============================== */
+  function toGame(ev) {
+    var rect = canvas.getBoundingClientRect();
+    var cx = (ev.touches && ev.touches[0]) ? ev.touches[0].clientX : ev.clientX;
+    var cy = (ev.touches && ev.touches[0]) ? ev.touches[0].clientY : ev.clientY;
+    return { x: (cx - rect.left) * (W / rect.width), y: (cy - rect.top) * (H / rect.height) };
+  }
+  function inRect(x, y, r) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
+  canvas.addEventListener('pointermove', function (ev) { trayTarget = toGame(ev).x; });
+  canvas.addEventListener('pointerdown', function (ev) {
+    var p = toGame(ev);
+    trayTarget = p.x;
+    if (state === 'menu') { if (inRect(p.x, p.y, menuBtn)) startGame(); return; }
+    if (state === 'over') { if (inRect(p.x, p.y, againBtn)) startGame(); return; }
+    flip();
+  });
+  window.addEventListener('keydown', function (ev) {
+    if (ev.code === 'Space') {
+      ev.preventDefault();
+      if (state === 'playing') flip();
+      else startGame();
+    }
+    if (ev.code === 'ArrowLeft') trayTarget = Math.max(40, trayTarget - 46);
+    if (ev.code === 'ArrowRight') trayTarget = Math.min(W - 40, trayTarget + 46);
+  });
+
+  /* ============================== test hooks ============================== */
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      startGame: startGame, update: update, flip: flip, spawnBottle: spawnBottle,
+      setTray: function (x) { trayTarget = x; trayX = x; },
+      state: function () {
+        return { state: state, score: score, catches: catches, misses: misses,
+                 bottles: bottles, trayX: trayX, flipChain: flipChain, bestChain: bestChain, TRAY_Y: TRAY_Y };
+      }
+    };
+  }
+})();
+</script>
+</body>
+</html>
