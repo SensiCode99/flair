@@ -1,3 +1,7 @@
+![Flair!](assets/banner.svg)
+
+**▶ [Play free](https://games.sensicode99.com/flair/)** · 📱 Mobile ready · [All SensiCode99 games](https://games.sensicode99.com)
+
 # Flair! 🍾
 
 **Working flair. Bottles up, bottles down — you are the show.** Slide your tray to catch flying bottles, flip them in the pink window for style points, and chain flips to multiply them. Golden bottles pay double.
