@@ -27,3 +27,7 @@
 ## About
 
 Part of **The Hospitality Series** by [SensiCode99](https://sensicode99.com) — mini-games about the service-industry grind. Single-file HTML/CSS/JS with a generative WebAudio soundtrack (76 BPM, Am7–Dm7–Am7–Em7 with a reggae lean, a different one from every other game in the series). Scores post to the shared [leaderboards](https://games.sensicode99.com/leaderboards.html).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
