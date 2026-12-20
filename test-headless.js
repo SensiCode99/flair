@@ -147,8 +147,10 @@ check('not paused at start', A.state().paused === false);
   check('second flip inside the window chains x2 for 50', A.state().score === s1 + 50 && A.state().flipChain === 2);
 })();
 
-/* golden catch: one-shot, pays 50, bottle leaves the show */
+/* golden catch: one-shot, pays 50, bottle leaves the show.
+   Stage cleared first so no second bottle can land in the same update. */
 (function () {
+  A.state().bottles.length = 0;
   const g = A.spawnBottle(true);
   g.x = A.state().trayX; g.y = A.state().TRAY_Y - 4; g.vy = 500; g.vx = 0;
   const s0 = A.state().score, c0 = A.state().catches;
