@@ -85,9 +85,9 @@
 
 <div id="wrap">
   <canvas id="game" width="960" height="540" aria-label="Flair bartending game"></canvas>
-  <p class="hint">Move your mouse (or drag) to slide the tray · catch bottles as they fall.<br>
+  <p class="hint">Slide the tray with your mouse, the ← / → arrow keys, or drag · catch bottles as they fall.<br>
   Click / tap / SPACE right as a bottle drops toward the tray to FLIP it for style points — chain flips to multiply.<br>
-  🔊 Sound on by default — press M or tap the speaker button (bottom-right) to mute.</p>
+  ⏸ Pause with P / Esc or the ⏸ button (top-right) · 🔊 Sound on by default — press M or tap the speaker button (bottom-right) to mute.</p>
 </div>
 
 <footer>
@@ -863,17 +863,20 @@
     ctx.fillStyle = '#ff8ac2'; ctx.fillText('FLAIR!', W / 2, 146);
     ctx.shadowBlur = 0;
     ctx.font = '600 16.5px system-ui, sans-serif'; ctx.fillStyle = '#e8edf5';
-    ctx.fillText('Working flair. Bottles up, bottles down — you are the show.', W / 2, 194);
+    ctx.fillText('Working flair. Bottles up, bottles down — you are the show.', W / 2, 190);
     ctx.font = '400 15px system-ui, sans-serif'; ctx.fillStyle = '#9fb0c7';
-    ctx.fillText('Move the tray to catch each bottle as it falls.', W / 2, 230);
-    ctx.fillText('Click / tap / SPACE while a bottle drops through the pink window', W / 2, 254);
-    ctx.fillText('to flip it for style points — chain flips to multiply them.', W / 2, 278);
-    ctx.fillText('Golden bottles pay double. Drop three and the show is over.', W / 2, 302);
-    menuBtn = drawButton(W / 2 - 120, 334, 240, 54, 'START THE SHOW', '#7c5cff');
+    ctx.fillText('🎯 Catch each bottle on the tray — +10 · golden bottles +50', W / 2, 226);
+    ctx.fillText('🌀 Flip a bottle in the pink window — 25 × your chain; golden flips pay double', W / 2, 252);
+    ctx.fillText('💥 Three smashes and the show is over', W / 2, 278);
+    ctx.font = '600 14.5px system-ui, sans-serif'; ctx.fillStyle = '#e8edf5';
+    ctx.fillText('Move: mouse / drag, or ← → arrow keys · Flip: SPACE, click or tap', W / 2, 314);
+    ctx.font = '400 13.5px system-ui, sans-serif'; ctx.fillStyle = '#9fb0c7';
+    ctx.fillText('Pause: P / Esc or the ⏸ button · Mute: M', W / 2, 338);
+    menuBtn = drawButton(W / 2 - 120, 362, 240, 54, 'START THE SHOW', '#7c5cff');
     var all = loadStats(), s = all[GAME_ID];
     if (s && s.best > 0) {
       ctx.fillStyle = '#ffd94d'; ctx.font = '700 14.5px system-ui, sans-serif';
-      ctx.fillText('🏆 Best show: ' + s.best + ' pts', W / 2, 422);
+      ctx.fillText('🏆 Best show: ' + s.best + ' pts', W / 2, 448);
     }
   }
   function drawOver() {

@@ -22,6 +22,7 @@
 | Move the tray | Move the mouse (or drag), or ← / → arrow keys | Drag — the tray follows your finger |
 | Flip a bottle | SPACE, or click | Tap |
 | Start / play again | Click the button, or SPACE | Tap the button |
+| Pause | P or Esc | ⏸ button (top-right) |
 | Mute | M | 🔊 button |
 
 ## About
