@@ -595,6 +595,8 @@
 
     return {
       start: function () { try { startMusic(); } catch (e) {} },
+      pause: function () { try { stopMusic(); } catch (e) {} },
+      resume: function () { try { startMusic(); } catch (e) {} },
       gameOver: function () { try { sGameOver(); } catch (e) {} },
       catchIt: function (golden) { try { sCatch(golden); } catch (e) {} },
       flip: function (chain, golden) { try { sFlip(chain, golden); } catch (e) {} },
@@ -620,6 +622,8 @@
   var shards = []; // {x,y,vx,vy,t}
   var playSeconds = 0, statTick = 0;
   var endStats = null;
+  var paused = false;
+  var pauseBtn = null, resumeBtn = null;
 
   function gravity() { return Math.min(1950, 1500 + elapsed * 3.2); }
   function targetBottles() { return Math.min(4, 2 + Math.floor(elapsed / 14)); }
@@ -643,6 +647,7 @@
     flipChain = 0; bestChain = 0; chainT = 0;
     elapsed = 0; goldenT = 9; respawnT = 0;
     floaters = []; shards = []; endStats = null;
+    paused = false;
     playSeconds = 0; statTick = 0;
     trayX = trayTarget = W / 2;
     spawnBottle(false); spawnBottle(false);
@@ -650,6 +655,14 @@
     trkPlay();
     AU.start();
   }
+  function setPaused(p) {
+    if (state !== 'playing') { paused = false; return; }
+    p = !!p;
+    if (p === paused) return;
+    paused = p;
+    if (paused) AU.pause(); else AU.resume();
+  }
+  function togglePause() { setPaused(!paused); }
   function endGame() {
     state = 'over';
     endStats = { score: score, catches: catches, bestChain: bestChain };
@@ -880,6 +893,27 @@
     }
     againBtn = drawButton(W / 2 - 120, 304, 240, 54, 'ENCORE', '#7c5cff');
   }
+  function drawPauseBtn() {
+    ctx.fillStyle = 'rgba(13,20,32,.86)';
+    rr(W - 56, 38, 42, 42, 10); ctx.fill();
+    ctx.strokeStyle = '#26334d'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#e8edf5'; ctx.font = '17px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('⏸', W - 35, 60);
+    pauseBtn = { x: W - 56, y: 38, w: 42, h: 42 };
+  }
+  function drawPaused() {
+    ctx.fillStyle = 'rgba(7,10,18,.78)'; ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '900 40px system-ui, sans-serif';
+    ctx.shadowColor = 'rgba(255,92,168,.8)'; ctx.shadowBlur = 16;
+    ctx.fillStyle = '#ff8ac2';
+    ctx.fillText('PAUSED', W / 2, 208);
+    ctx.shadowBlur = 0;
+    ctx.font = '600 16px system-ui, sans-serif'; ctx.fillStyle = '#9fb0c7';
+    ctx.fillText('The show is frozen — bottles, chain timer and all.', W / 2, 252);
+    resumeBtn = drawButton(W / 2 - 110, 286, 220, 52, 'RESUME', '#7c5cff');
+  }
   function draw() {
     ctx.clearRect(0, 0, W, H);
     if (state === 'menu') { drawMenu(); return; }
@@ -889,6 +923,8 @@
     bottles.forEach(drawBottle);
     drawHUD();
     drawFloaters();
+    drawPauseBtn();
+    if (paused) drawPaused();
   }
 
   /* ============================== loop ============================== */
@@ -896,7 +932,7 @@
   function frame(ts) {
     var dt = Math.min(0.05, (ts - lastTs) / 1000 || 0);
     lastTs = ts;
-    if (state === 'playing') update(dt);
+    if (state === 'playing' && !paused) update(dt);
     draw();
     requestAnimationFrame(frame);
   }
@@ -910,15 +946,25 @@
     return { x: (cx - rect.left) * (W / rect.width), y: (cy - rect.top) * (H / rect.height) };
   }
   function inRect(x, y, r) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
-  canvas.addEventListener('pointermove', function (ev) { trayTarget = toGame(ev).x; });
+  canvas.addEventListener('pointermove', function (ev) { if (!paused) trayTarget = toGame(ev).x; });
   canvas.addEventListener('pointerdown', function (ev) {
     var p = toGame(ev);
-    trayTarget = p.x;
     if (state === 'menu') { if (inRect(p.x, p.y, menuBtn)) { AU.click(); startGame(); } return; }
     if (state === 'over') { if (inRect(p.x, p.y, againBtn)) { AU.click(); startGame(); } return; }
+    if (paused) {
+      if (inRect(p.x, p.y, resumeBtn) || inRect(p.x, p.y, pauseBtn)) { AU.click(); setPaused(false); }
+      return;
+    }
+    if (inRect(p.x, p.y, pauseBtn)) { AU.click(); setPaused(true); return; }
+    trayTarget = p.x;
     flip();
   });
   window.addEventListener('keydown', function (ev) {
+    if (ev.code === 'KeyP' || ev.code === 'Escape') {
+      if (state === 'playing') { ev.preventDefault(); togglePause(); }
+      return;
+    }
+    if (paused) return; // gameplay keys are dead while paused — only P/Esc acts
     if (ev.code === 'Space') {
       ev.preventDefault();
       if (state === 'playing') flip();
@@ -927,15 +973,21 @@
     if (ev.code === 'ArrowLeft') trayTarget = Math.max(40, trayTarget - 46);
     if (ev.code === 'ArrowRight') trayTarget = Math.min(W - 40, trayTarget + 46);
   });
+  window.addEventListener('blur', function () { if (state === 'playing') setPaused(true); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && state === 'playing') setPaused(true);
+  });
 
   /* ============================== test hooks ============================== */
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       startGame: startGame, update: update, flip: flip, spawnBottle: spawnBottle,
+      setPaused: setPaused, togglePause: togglePause,
       setTray: function (x) { trayTarget = x; trayX = x; },
       state: function () {
         return { state: state, score: score, catches: catches, misses: misses,
-                 bottles: bottles, trayX: trayX, flipChain: flipChain, bestChain: bestChain, TRAY_Y: TRAY_Y };
+                 bottles: bottles, trayX: trayX, flipChain: flipChain, bestChain: bestChain,
+                 paused: paused, elapsed: elapsed, TRAY_Y: TRAY_Y };
       }
     };
   }
